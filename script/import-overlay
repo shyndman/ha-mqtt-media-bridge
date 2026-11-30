@@ -111,6 +111,33 @@ git -C "$SOURCE" add -A
 [[ -f "$SOURCE/$INTEGRATION_PATH/manifest.json" ]] ||
     die "The initialised blueprint has no $INTEGRATION_PATH — was it initialised with --domain $DOMAIN?"
 
+# Print "target source" for every named volume a devcontainer.json mounts in its string form.
+volume_mounts() {
+    { grep -oE '"source=[^"]*type=volume[^"]*"' || true; } | while IFS= read -r mount; do
+        mount="${mount//\"/}"
+        local source="" target="" field
+        IFS=, read -ra fields <<<"$mount"
+        for field in "${fields[@]}"; do
+            case "$field" in
+            source=*) source="${field#source=}" ;;
+            target=*) target="${field#target=}" ;;
+            esac
+        done
+        [[ -n $source && -n $target ]] && printf '%s %s\n' "$target" "$source"
+    done
+}
+# A rebuild after the import mounts the blueprint's volumes; the old ones stay behind with their contents, such as an
+# agent's login, history and memory under ~/.claude.
+REPLACED_MOUNTS=""
+NEW_MOUNTS="$(volume_mounts <"$SOURCE/.devcontainer/devcontainer.json" 2>/dev/null || true)"
+while read -r mount_target old_source; do
+    [[ -n $mount_target ]] || continue
+    new_source="$(awk -v t="$mount_target" '$1 == t { print $2 }' <<<"$NEW_MOUNTS")"
+    [[ $new_source == "$old_source" ]] ||
+        REPLACED_MOUNTS+="$mount_target: $old_source → ${new_source:-not mounted}"$'\n'
+done < <(git -C "$TARGET" show HEAD:.devcontainer/devcontainer.json 2>/dev/null | volume_mounts)
+REPLACED_MOUNTS="${REPLACED_MOUNTS%$'\n'}"
+
 log_step "Overlaying it on a new branch $BRANCH"
 START_BRANCH="$(git -C "$TARGET" branch --show-current)"
 git -C "$TARGET" switch -q -c "$BRANCH"
@@ -165,6 +192,7 @@ mkdir -p "$(dirname "$REPORT")"
     section "In both — the blueprint's version is staged; merge what the project added (git show HEAD:<path>)" "$BOTH"
     section "Agent instructions — the blueprint's version stays; sort the old content (references/agent-knowledge.md)" "$AGENT"
     section "Only in the blueprint — keep" "$ONLY_BLUEPRINT"
+    section "Dev container volumes the blueprint replaces — copy out what you need (~/.claude/projects/) before rebuilding" "$REPLACED_MOUNTS"
 } >"$REPORT"
 
 count() {
@@ -177,4 +205,8 @@ count() {
 
 log_success "Overlay staged on $BRANCH in $TARGET"
 log_info "The files to decide are listed in ${REPORT#"$TARGET"/} (gitignored)"
+if [[ -n $REPLACED_MOUNTS ]]; then
+    log_warning "The next dev container rebuild mounts new volumes; the old ones keep their data but are no longer mounted:"
+    while IFS= read -r line; do log_info "  $line"; done <<<"$REPLACED_MOUNTS"
+fi
 log_info "Only in the old repository: $(count "$ONLY_OLD") · in both: $(count "$BOTH") · agent instructions: $(count "$AGENT") · only in the blueprint: $(count "$ONLY_BLUEPRINT")"

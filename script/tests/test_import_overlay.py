@@ -204,3 +204,43 @@ def test_agent_instructions_get_a_group_of_their_own(blueprint: Path, initialise
         assert f"- {path}\n" in agent_group
         assert all(f"- {path}\n" not in body for title, body in groups.items() if body is not agent_group)
     assert (target / "AGENTS.md").read_text(encoding="utf-8") == "# Blueprint\n"
+
+
+DEVCONTAINER_OLD = """{
+  // The old repository's own volumes
+  "mounts": [
+    "source=demo-claude-${devcontainerId},target=/home/vscode/.claude,type=volume",
+    "source=${localWorkspaceFolderBasename}_node_modules,target=/workspace/node_modules,type=volume",
+    "source=/tmp,target=/host-tmp,type=bind"
+  ]
+}
+"""
+DEVCONTAINER_NEW = """{
+  "mounts": [
+    "source=${localWorkspaceFolderBasename}_node_modules,target=/workspace/node_modules,type=volume",
+    "source=${localWorkspaceFolderBasename}_claude_home,target=/home/vscode/.claude,type=volume"
+  ]
+}
+"""
+
+
+@pytest.mark.unit
+def test_replaced_volume_mounts_are_reported(blueprint: Path, initialised: Path, target: Path) -> None:
+    """A rebuild after the import mounts a new ~/.claude volume; the old one keeps the login and agent memory."""
+    _write(target, {".devcontainer/devcontainer.json": DEVCONTAINER_OLD})
+    _git(target, "add", "-A")
+    _git(target, "commit", "-qm", "devcontainer")
+    _write(initialised, {".devcontainer/devcontainer.json": DEVCONTAINER_NEW})
+    _git(initialised, "add", "-A")
+
+    result = _overlay(blueprint, "--target", str(target), "--from", str(initialised))
+
+    assert result.returncode == 0, result.stderr
+    report = (target / ".agents" / "scratch" / "import-overlay.md").read_text(encoding="utf-8")
+    replaced = report.split("Dev container volumes the blueprint replaces", 1)[1]
+    assert (
+        "/home/vscode/.claude: demo-claude-${devcontainerId} → ${localWorkspaceFolderBasename}_claude_home" in replaced
+    )
+    assert "node_modules" not in replaced
+    assert "host-tmp" not in replaced
+    assert "demo-claude" in result.stdout + result.stderr
