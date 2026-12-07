@@ -4,14 +4,193 @@ What an integration repository has to do by hand because template sync cannot do
 for the `skipped` list in `.agents/blueprint-update.json`, the date it entered the blueprint, and a check that passes
 once it is done. Run the check from the repository root.
 
+## `local-bootstrap-in-hook` — 2026-12-07
+
+**Check:** `! grep -q 'only reports a checkout that still' AGENTS.md`
+
+On a developer's own machine the session-start hook now runs `script/setup/bootstrap` in the background for a
+checkout without a venv, such as each new worktree an agent opens, instead of only telling the agent to run it. The
+sync brings the hook; `AGENTS.md` is excluded from it:
+
+1. In `AGENTS.md` › _Outside the dev container_, replace the _On someone's own machine_ bullet with the blueprint's,
+   which tells the agent to say the setup runs and to wait for `.local/bootstrap.status`; `script/blueprint-update`
+   shows its wording.
+
+## `blueprint-ha-floor` — 2026-12-06
+
+**Check:** `python3 -c 'import json, pathlib, sys, tomllib; p = pathlib.Path(".config/mise/conf.d/project.toml"); env = tomllib.loads(p.read_text(encoding="utf-8")).get("env", {}) if p.exists() else {}; sys.exit(tuple(map(int, json.load(open("hacs.json"))["homeassistant"].split(".")[:2])) < (2026, 11) and not (isinstance(env, dict) and env.get("HA_BLUEPRINT_FLOOR_ACCEPTED") == "2026.11"))'`
+
+`script/ha-version-sync` now checks `hacs.json` against the oldest Home Assistant the synced scripts and agent guidance
+support, 2026.11. What needs it: the `pytest-homeassistant` fixtures, which start at 2026.11, and the synced skills and
+instructions, which describe the 2026.11 APIs — `async_setup_entry` and its siblings returning nothing, the `native_`
+temperature names. A project already on 2026.11 or newer has nothing to do. Below it:
+
+1. Raise `homeassistant` in `hacs.json` to `2026.11.0` or newer — the `pytest-homeassistant` step below says what
+   else that takes.
+2. Or, to stay below it knowingly, set `HA_BLUEPRINT_FLOOR_ACCEPTED = "2026.11"` under `[env]` in
+   `.config/mise/conf.d/project.toml`, which template sync never touches. It names this floor only, so when the
+   blueprint raises it, the check fails again.
+
+## `project-skills-in-agents` — 2026-11-30
+
+**Check:** `! for d in .agents/skills/*/; do n=$(basename "$d"); case $n in blueprint-* | ha-*) ;; *) grep -q "skills/$n/SKILL.md" AGENTS.md || echo "$n" ;; esac; done | grep -q .`
+
+Every template sync replaces `.agents/skills/README.md`, so a row for a skill of your own that you added there is gone
+after each sync, and `script/skills-check` reports it as unlisted. In an initialised repository it now accepts a skill
+whose prefix the blueprint does not ship from `AGENTS.md` instead:
+
+1. For each skill of your own in `.agents/skills/`, add a row with a link to its `SKILL.md` to the routing table in
+   `AGENTS.md`, and remove the row from `.agents/skills/README.md` if it is still there.
+
+## `user-docs-mapping` — 2026-11-30
+
+**Check:** `grep -q 'docs-installation-instructions' AGENTS.md`
+
+`blueprint.markdown` maps the Quality Scale `docs-*` rules to `README.md` and `docs/user/`. A repository whose user
+documentation lives elsewhere — its own documentation site, an imported layout — now names its own pages instead:
+
+1. Where `docs/user/` does not hold the user documentation, add to `AGENTS.md` which of your pages meets which
+   `docs-*` rule, in the shape of the table in `.agents/instructions/blueprint.markdown.instructions.md`.
+2. Where it does, the blueprint's table applies as it is: add `user-docs-mapping` to `skipped`.
+
+## `haci-major-pin` — 2026-11-30
+
+**Check:** `test -f .github/workflows/haci-rules.yml && grep -q 'haci Rules Update' AGENTS.md && grep -q 'haci-vendor: [^ ]*@v[0-9]*\.' .agents/instructions/haci.tests.instructions.md`
+
+The agent settings now pin the haci skills to their major tag `v1`, which moves with every 1.x release; the sync brings
+the four settings files, the session-start hook and the scripts. What it cannot bring:
+
+1. Copy `.github/workflows/haci-rules.yml` from the blueprint. Workflow files reach a repository through the sync only
+   with `TEMPLATE_SYNC_TARGET_PAT`, and this one opens the pull request that keeps
+   `.agents/instructions/haci.*.instructions.md` at the release `v1` points at.
+2. In `AGENTS.md` › _Agent plugins_, change "pinned to one tag" to "pinned to the major tag `v1`", and say that the
+   rules files follow the release that tag points at through the weekly haci Rules Update pull request;
+   `script/blueprint-update` shows the blueprint's wording.
+3. Run `script/haci-vendor` and commit the rules files, whose marker then names the release.
+
+## `template-sync-pr-outputs` — 2026-11-29
+
+**Check:** `grep -q 'steps.sync.outputs.pr_branch' .github/workflows/template-sync.yml && grep -q 'prune-blueprint --apply --base' .github/workflows/template-sync.yml && grep -q 'is_pr_cleanup: true' .github/workflows/template-sync.yml`
+
+The steps after the sync worked on the oldest open sync pull request instead of the one the run created, and the
+prune step did not know the base branch, so it could neither keep files the project already had nor carry its own
+lines over. `template-sync.yml` is excluded from the sync:
+
+1. Copy the blueprint's changes to _Sync from blueprint template_ (`id: sync`, `is_pr_cleanup: true`), _Keep this
+   repository's newer versions_ and _Drop blueprint-only files_ (both read `steps.sync.outputs`, the prune step passes
+   `--base`); `script/blueprint-update` shows them in context.
+2. Close the template sync pull requests that are still open; the next run opens one with the blueprint's whole
+   state.
+
+## `project-owned-ignores` — 2026-11-29
+
+**Check:** `script/markdown-check >/dev/null 2>&1 && test -f .claude/settings.project.json`
+
+Markdown a project keeps away from Prettier and markdownlint now lives in `.markdownignore`, and its own Claude Code
+allow rules in `.claude/settings.project.json`; the sync replaces `.prettierignore`, `.markdownlint-cli2.jsonc` and
+`.claude/settings.json`. A sync with the step above carries the ignores over by itself and names the allow rules in
+its pull request. Where a sync merged before that, both were dropped:
+
+1. Find the last commit before that sync was merged, for example `git log --oneline -- .markdownignore` and the
+   commit before the one that added the file.
+2. Run `script/prune-blueprint --apply --base <that commit>`. It writes the lines that commit's `.prettierignore` and
+   `.markdownlint-cli2.jsonc` had and the blueprint's lack into `.markdownignore`; remove any you had added by hand.
+3. It also names each allow rule that commit's `.claude/settings.json` had and the blueprint's lacks. Some are rules
+   the blueprint withdrew; move only your own into `.claude/settings.project.json`, then run `script/setup/bootstrap`.
+
+## `retired-skills` — 2026-11-29
+
+**Check:** `! script/prune-blueprint 2>&1 | grep -q 'which the blueprint retired'`
+
+The sync adds and updates files but never deletes one, so the skills that moved into the haci plugins stayed in
+`.agents/skills/` next to them. `script/prune-blueprint` now removes them, on the sync branch too, unless
+`.templatesyncignore` lists a copy you keep. This replaces the deletion in the `haci-*` steps below; their `AGENTS.md`
+changes still apply.
+
+1. Run `script/prune-blueprint --apply`.
+
+## `haci-publish-skills` — 2026-11-25
+
+**Check:** `test ! -e .agents/skills/ha-marketplace && test ! -e .agents/skills/ha-release && ! grep -qE 'skills/ha-(marketplace|release)/' AGENTS.md && grep -q 'blueprint-release' AGENTS.md`
+
+Publishing is now `haci-marketplace` in the `haci-publish` plugin (`/haci-publish:haci-marketplace` in Claude Code),
+and `ha-release` is renamed `blueprint-release` (`/blueprint-release`), which also took this repository's own release
+path from the old marketplace skill: the ZIP asset, the draft release, the CI gates and the README template.
+
+1. Delete `.agents/skills/ha-marketplace/` and `.agents/skills/ha-release/` where the sync left them. A copy you kept
+   in `.templatesyncignore` has its counterpart now; drop the copy or the entry, and rename an entry for `ha-release`
+   to `blueprint-release`.
+2. In `AGENTS.md`, point the routing rows for commit messages and publishing at `blueprint-release` and
+   `haci-marketplace` (plugin `haci-publish`), fix the link to `branches-and-pull-requests.md`, and name
+   `haci-marketplace` in _Agent plugins_.
+3. Run `script/setup/agent-plugins`.
+
+## `haci-build-skills` — 2026-11-25
+
+**Check:** `for s in entity-platform service-action config-flow translations user-experience coordinator-debug; do test ! -e .agents/skills/ha-$s || exit 1; done && ! grep -qE 'skills/ha-(entity-platform|service-action|config-flow|translations|user-experience|coordinator-debug)/' AGENTS.md && grep -q 'blueprint-dev-instance' AGENTS.md && grep -q 'haci.entities' AGENTS.md`
+
+The building skills are now the `haci-build` plugin: `haci-entity-platform`, `haci-service-action`,
+`haci-config-flow`, `haci-translations`, `haci-user-experience` and `haci-coordinator-debug`; in Claude Code they are
+`/haci-build:haci-entity-platform` and so on. Their Home Assistant rules arrive as eight more `haci.*.instructions.md`
+files (`entities`, `service-actions`, `services-yaml`, `config-flow`, `manifest`, `translations`, `coordinator`,
+`diagnostics`), and the `blueprint.*` file beside each keeps only this repository's additions. Running and reading the
+development instance — `script/develop`, `script/ha`, `config/.storage/` — is the new skill `blueprint-dev-instance`.
+OpenCode now loads the plugins from the catalog URLs in `opencode.json`.
+
+1. Delete `.agents/skills/ha-entity-platform/`, `ha-service-action/`, `ha-config-flow/`, `ha-translations/`,
+   `ha-user-experience/` and `ha-coordinator-debug/` where the sync left them. A copy you kept on purpose in
+   `.templatesyncignore` has its `haci-` counterpart now; drop the copy or the entry. A `blueprint.*` instructions file
+   you own there lost its Home Assistant part to the `haci.*` file; keep only your additions.
+2. In `AGENTS.md`, point those routing rows at the `haci-` names (plugin `haci-build`) with their `haci.*` rules files,
+   name `haci-config-flow` for `manifest.json` and `haci-coordinator-debug` for diagnostics, add the row for
+   `blueprint-dev-instance`, and point the `config/.storage/` decision table and the run-loop rules at it. In _Agent
+   plugins_, name the `haci-build` skills and `opencode.json`.
+3. Run `script/setup/agent-plugins`.
+
+## `haci-quality-skills` — 2026-11-24
+
+**Check:** `test ! -e .agents/skills/ha-modern-apis && test ! -e .agents/skills/ha-breaking-changes && test ! -e .agents/skills/ha-quality-review && ! grep -qE 'skills/ha-(modern-apis|breaking-changes|quality-review)/' AGENTS.md && grep -q 'haci.repairs' AGENTS.md`
+
+`ha-modern-apis`, `ha-breaking-changes` and `ha-quality-review` are now `haci-modern-apis`, `haci-breaking-changes`
+and `haci-quality-review` in the `haci-quality` plugin, next to `haci-testing`; in Claude Code they are
+`/haci-quality:haci-modern-apis` and so on. The Home Assistant rules for repair issues arrive as
+`.agents/instructions/haci.repairs.instructions.md`, written by `script/haci-vendor`, and `blueprint.repairs` keeps
+only this repository's additions. Bumping the Home Assistant version moved to `blueprint-tooling`.
+
+1. Delete `.agents/skills/ha-modern-apis/`, `.agents/skills/ha-breaking-changes/` and `.agents/skills/ha-quality-review/`
+   where the sync left them. A copy you kept on purpose in `.templatesyncignore` has its `haci-` counterpart now; drop
+   the copy or the entry.
+2. In `AGENTS.md`, point the routing rows for repairs, breaking changes, the Quality Scale audit and deprecations at
+   the `haci-` names (plugin `haci-quality`), add `haci.repairs` beside `blueprint.repairs`, and replace every other
+   link into the three old skill directories with the new name. In the _Agent plugins_ section name the three skills,
+   and add the rows for the target tier and the Home Assistant virtualenv to its table.
+3. Run `script/setup/agent-plugins`.
+
+## `haci-testing` — 2026-11-23
+
+**Check:** `test ! -e .agents/skills/ha-testing && ! grep -q 'skills/ha-testing/' AGENTS.md && grep -q 'haci.tests' AGENTS.md`
+
+The testing skill is now `haci-testing` in the `haci-quality` plugin, which the synced agent settings enable; in Claude
+Code it is `/haci-quality:haci-testing`. Its Home Assistant rules arrive as `.agents/instructions/haci.tests.instructions.md`,
+written by `script/haci-vendor` from the pinned tag, and `blueprint.tests` keeps only this repository's layout, fixtures
+and commands.
+
+1. Delete `.agents/skills/ha-testing/` where the sync left it. A copy you kept on purpose in `.templatesyncignore` has
+   `haci-testing` as its counterpart now; drop the copy or the entry.
+2. In `AGENTS.md`, change the routing row for tests to `haci-testing` (plugin `haci-quality`) with the rules
+   `blueprint.tests` and `haci.tests`, and in the _Agent plugins_ section name `haci-testing` and the `haci.*` rules
+   files that `script/haci-vendor` writes.
+3. Run `script/setup/agent-plugins` to install the plugin.
+
 ## `agent-plugins` — 2026-11-23
 
 **Check:** `grep -q 'ha-custom-integration-skills' AGENTS.md && ! grep -qE 'skills/(ha-grill|ha-planning|ha-issue-triage|blueprint-change-review)/' AGENTS.md && ! grep -q 'and the review below ran' AGENTS.md && test ! -e .agents/skills/ha-grill && test ! -e .agents/skills/ha-planning && test ! -e .agents/skills/ha-issue-triage && test ! -e .agents/skills/blueprint-change-review && test ! -e .claude/commands/issues.md && test ! -e .github/skills/issues && ! grep -q 'Review before a commit and before a pull request leaves draft' AGENTS.md`
 
 Interviewing, planning and backlog triage are now plugins from
 [ha-custom-integration-skills](https://github.com/jpawlowski/ha-custom-integration-skills) that a developer can turn
-off: `haci-grill` and `haci-planning` (`haci-plan`), backlog triage (`haci-triage`, off by default), and the review
-pass `haci-change-review` (`haci-review`). The sync brings the agent settings that pin and
+off: `haci-grill` and `haci-planning` (`haci-plan`), backlog triage with `haci-issue-triage` and `haci-issues`, which
+replaces the `/issues` command (`haci-triage`, off by default), and the review pass `haci-change-review` (`haci-review`),
+which now runs once before a push instead of before every commit. The sync brings the agent settings that pin and
 enable them and `script/setup/agent-plugins`, which bootstrap runs; recording decisions moves to the new
 `blueprint-decisions` skill. In Claude Code they are invoked as `/haci-plan:haci-grill` and so on.
 
@@ -90,7 +269,7 @@ excluded from the sync:
 
 The blueprint now has rules for branches and pull requests: branch names, one logical change per pull request,
 force push only with a lease, and pushing only when asked. The procedures — updating a branch from `main`, conflicts,
-splitting mixed work, stacked pull requests — arrive through the sync in `ha-release`. `AGENTS.md` is not synced:
+splitting mixed work, stacked pull requests — arrive through the sync in `blueprint-release`. `AGENTS.md` is not synced:
 replace its _Commits_ section with the blueprint's _Commits, branches and pull requests_, keeping anything this
 repository added there.
 
@@ -106,7 +285,7 @@ too if this repository's conftest has none. A failure after copying lists the ke
 
 ## `ux-skill-routing` — 2026-11-22
 
-**Check:** `grep -q 'ha-user-experience' AGENTS.md`
+**Check:** `grep -qE 'ha(ci)?-user-experience' AGENTS.md`
 
 The sync brings the skill `ha-user-experience` and corrected rules in `blueprint.entities`. `AGENTS.md` is not
 synced, so carry over two changes from the blueprint's `AGENTS.md`: the routing row above the `tests` row — agents
@@ -122,7 +301,7 @@ the install badge and its fallbacks, a Codespaces blurb, the contributing sectio
 `<!-- ha-marketplace:exclude-start -->` and `<!-- ha-marketplace:exclude-end -->`; GitHub renders nothing for them.
 `README.md` is never synced, so copy the placement from the blueprint's `README.template.md`, and copy
 `tests/test_readme_markers.py`, which checks that the markers pair up. Optional, and the reasoning is in
-[`ha-marketplace`](../../ha-marketplace/SKILL.md#6-the-readme-is-read-in-two-places).
+`haci-marketplace`.
 
 ## `release-zip-asset` — 2026-11-22
 
@@ -144,7 +323,7 @@ release, because `hacs.json` and `release-please-config.json` are not synced:
    reads `hacs.json` from the tag of the version it installs. `script/tests/test_hacs_json.py`, which the sync
    brings, fails CI while the keys of steps 1 and 2 do not match.
 
-[`ha-marketplace`](../../ha-marketplace/SKILL.md#2-hacsjson--when-to-touch-it) has the reasoning.
+`haci-marketplace` has the reasoning.
 
 ## `test-timeout` — 2026-11-21
 
@@ -173,15 +352,15 @@ Environment(s)` and `Pin Home Assistant Version (custom Environment)` tasks and 
 
 ## `pytest-homeassistant` — 2026-11-21
 
-**Check:** `! grep -rq pytest_homeassistant_custom_component tests/ && script/ha-version-sync >/dev/null 2>&1`
+**Check:** `! grep -rq pytest_homeassistant_custom_component tests/ && script/ha-version-sync >/dev/null 2>&1 && python3 -c 'import json, sys; sys.exit(tuple(map(int, json.load(open("hacs.json"))["homeassistant"].split(".")[:2])) < (2026, 11))'`
 
 The sync replaces `pytest-homeassistant-custom-component` in `requirements_test.txt` with Home Assistant's own
 `pytest-homeassistant`, which starts at 2026.11. `tests/` and `hacs.json` are not synced, so until this is done
-`script/test` fails on the imports and `script/ha-version-sync` on the release train:
+`script/test` fails on the imports and `script/setup/bootstrap` finds no plugin release for your minimum:
 
 1. Raise `homeassistant` in `hacs.json` to `2026.11.0`. Users on an older Home Assistant get no further updates, so
    name the new minimum in your changelog; it is not a breaking change on its own
-   ([`ha-breaking-changes`](../../ha-breaking-changes/SKILL.md#1-recognise-it)).
+   (`haci-breaking-changes`).
 2. Replace `pytest_homeassistant_custom_component` with `pytest_homeassistant` in every import under `tests/`.
 3. Delete the autouse `auto_enable_custom_integrations` fixture from `tests/conftest.py` — the new `hass` fixture
    loads custom integrations itself.
@@ -191,7 +370,8 @@ The sync replaces `pytest-homeassistant-custom-component` in `requirements_test.
 6. Run `script/setup/bootstrap`, which rebuilds the virtual environment for the new Home Assistant version, then
    `script/test`.
 
-To stay below 2026.11 instead, record this step as skipped and keep the old pin as
+To stay below 2026.11 instead, record this step as skipped, accept the floor as the `blueprint-ha-floor` step above
+says, and keep the old pin as
 [`CUSTOMIZATION.md`](../../../../docs/development/CUSTOMIZATION.md#staying-on-an-older-home-assistant-version)
 describes — including the 2026.11 APIs from the synced skills that such a repository must not adopt.
 
@@ -208,7 +388,7 @@ old name in `source_repo_path` of this repository's `template-sync.yml`; the wor
 **Check:** `ls custom_components/*/brand/icon.png`
 
 Replace `custom_components/<domain>/brand/` with the product's images — what is required:
-[`ha-marketplace`](../../ha-marketplace/SKILL.md#3-brand-images). `custom_components/` is never synced, so only new repositories get the blueprint's placeholder. Once the file exists,
+`haci-marketplace`. `custom_components/` is never synced, so only new repositories get the blueprint's placeholder. Once the file exists,
 the HACS validation in `validate.yml` stops skipping its `brands` check.
 
 ## `root-gitignore` — 2026-11-02
