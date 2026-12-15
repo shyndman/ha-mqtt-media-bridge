@@ -47,7 +47,7 @@ def initialised(tmp_path: Path) -> Path:
             "custom_components/.gitignore": "!demo/\n",
             "tests/test_example.py": "def test_example() -> None: ...\n",
             "README.md": "# Demo from the blueprint\n",
-            "script/lint": "#!/bin/bash\n",
+            "script/lint": "#!/usr/bin/env bash\n",
         },
     )
     _git(root, "init", "-q")

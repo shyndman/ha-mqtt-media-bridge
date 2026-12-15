@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # script/import-overlay: Bring the blueprint into an existing integration repository as one overlay commit
 #
@@ -16,7 +16,7 @@
 #   --target DIR    The existing integration repository; its working tree must be clean
 #   --branch NAME   Branch created in the target (default: chore/adopt-blueprint)
 #   --from DIR      Use an already initialised blueprint instead of initialising a copy of this one
-#   -- ...          Passed to initialize.sh: --title, --namespace, --repo, --author, --category.
+#   -- ...          Passed to initialize.sh: --title, --namespace, --repo, --author, --category, --seals.
 #                   --domain and --force are set from the target and must not be given.
 #
 # Example:
